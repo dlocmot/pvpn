@@ -20,7 +20,6 @@ V  = "│"
 TL = "╭"; TR = "╮"
 BL = "╰"; BR = "╯"
 LT = "├"; RT = "┤"
-TT = "┬"; BT = "┴"
 
 def box(win, y, x, h, w, title=""):
     win.addstr(y,     x,     TL + H * (w - 2) + TR)
@@ -32,8 +31,8 @@ def box(win, y, x, h, w, title=""):
         t = f" {title} "
         win.addstr(y, x + (w - len(t)) // 2, t, curses.color_pair(C_HEAD) | curses.A_BOLD)
 
-def hline(win, y, x, w, left=LT, right=RT):
-    win.addstr(y, x, left + H * (w - 2) + right)
+def hline(win, y, x, w):
+    win.addstr(y, x, LT + H * (w - 2) + RT)
 
 # ── system calls ─────────────────────────────────────────────────────────────
 
@@ -110,16 +109,12 @@ def draw_header(win, w, st):
     win.addstr(0, 0, " " * w, curses.color_pair(C_HEAD))
     brand = "  PROTON VPN"
     win.addstr(0, 0, brand, curses.color_pair(C_HEAD) | curses.A_BOLD)
-
     if st["ok"]:
-        dot  = "●"
-        info = f" {dot} {st['server']}  {st['proto'].upper()}  {st['load']} load"
+        info = f" ●  {st['server']}  {st['proto'].upper()}  {st['load']} load"
         attr = curses.color_pair(C_ON) | curses.A_BOLD
     else:
-        dot  = "○"
-        info = f" {dot} Sin conexion"
+        info = " ○  Not connected"
         attr = curses.color_pair(C_OFF) | curses.A_BOLD
-
     x = max(len(brand) + 4, w - len(info) - 2)
     try:
         win.addstr(0, x, info, attr)
@@ -137,26 +132,19 @@ def draw_footer(win, w, hints):
 
 # ── generic list ─────────────────────────────────────────────────────────────
 
-def pick(stdscr, state, title, items, hint="↑↓  Enter=elegir  q=volver"):
-    """
-    items: list of (label, value) or (label,)
-    Returns value (or label if no value), or None on cancel.
-    """
+def pick(stdscr, state, title, items, hint="↑↓  Enter=select  q=back"):
     sel = 0
     while True:
         H_total, W = stdscr.getmaxyx()
-        inner_h = H_total - 4      # 1 header + 1 footer + 2 border rows
+        inner_h = H_total - 4
         inner_w = W - 4
-
         head = curses.newwin(1, W, 0, 0)
         foot = curses.newwin(1, W, H_total - 1, 0)
         draw_header(head, W, state.get())
         draw_footer(foot, W, f"  {hint}")
-
         win = curses.newwin(H_total - 2, W, 1, 0)
         win.erase()
         box(win, 0, 0, H_total - 3, W - 1, title)
-
         offset = max(0, sel - inner_h + 1)
         for i, row in enumerate(items[offset:offset + inner_h]):
             label = row[0]
@@ -169,70 +157,53 @@ def pick(stdscr, state, title, items, hint="↑↓  Enter=elegir  q=volver"):
                 win.addstr(y, 1, line, curses.color_pair(C_SEL) | curses.A_BOLD)
             else:
                 win.addstr(y, 1, line)
-
-        # scroll indicator
         if len(items) > inner_h:
             pct = int(sel / max(1, len(items) - 1) * (inner_h - 1))
             for sy in range(1, inner_h + 1):
                 ch = "█" if sy - 1 == pct else "░"
                 try: win.addstr(sy, W - 2, ch, curses.color_pair(C_DIM))
                 except curses.error: pass
-
         win.refresh()
         stdscr.timeout(5000)
         k = stdscr.getch()
-
-        if k == curses.KEY_UP:
-            sel = max(0, sel - 1)
-        elif k == curses.KEY_DOWN:
-            sel = min(len(items) - 1, sel + 1)
-        elif k == curses.KEY_PPAGE:
-            sel = max(0, sel - inner_h)
-        elif k == curses.KEY_NPAGE:
-            sel = min(len(items) - 1, sel + inner_h)
+        if k == curses.KEY_UP:        sel = max(0, sel - 1)
+        elif k == curses.KEY_DOWN:    sel = min(len(items) - 1, sel + 1)
+        elif k == curses.KEY_PPAGE:   sel = max(0, sel - inner_h)
+        elif k == curses.KEY_NPAGE:   sel = min(len(items) - 1, sel + inner_h)
         elif k in (curses.KEY_ENTER, 10, 13):
             row = items[sel]
             return row[1] if len(row) > 1 else row[0]
-        elif k in (ord('q'), ord('Q'), 27):
-            return None
-        elif k == -1:
-            state.refresh()
+        elif k in (ord('q'), ord('Q'), 27): return None
+        elif k == -1: state.refresh()
 
 # ── searchable list ───────────────────────────────────────────────────────────
 
 def search(stdscr, state, title, items):
-    """items: list of (label, value). Returns value or None."""
     curses.curs_set(1)
     query = ""
     sel   = 0
-
     while True:
         H_total, W = stdscr.getmaxyx()
         inner_h = H_total - 6
         filtered = [(l, v) for l, v in items
                     if query.lower() in l.lower() or query.lower() in v.lower()]
-
         head = curses.newwin(1, W, 0, 0)
         foot = curses.newwin(1, W, H_total - 1, 0)
         draw_header(head, W, state.get())
-        draw_footer(foot, W, "  ↑↓  Enter=elegir  Esc=volver")
-
+        draw_footer(foot, W, "  ↑↓  Enter=select  Esc=back")
         win = curses.newwin(H_total - 2, W, 1, 0)
         win.erase()
         box(win, 0, 0, H_total - 3, W - 1, title)
-
-        # search bar
-        win.addstr(1, 2, "  Buscar: ", curses.color_pair(C_DIM))
+        win.addstr(1, 2, "  Search: ", curses.color_pair(C_DIM))
         win.addstr(1, 12, query + "▌", curses.A_BOLD)
         hline(win, 2, 0, W - 1)
-
         offset = max(0, sel - inner_h + 1)
         for i, (label, val) in enumerate(filtered[offset:offset + inner_h]):
             y = 3 + i
             idx = i + offset
             tag = f" [{val}]" if val and val != label else ""
-            line = f" ▸  {label}{tag}" if idx == sel else f"    {label}{tag}"
             if idx == sel:
+                line = f" ▸  {label}{tag}"
                 win.addstr(y, 1, " " * (W - 2), curses.color_pair(C_SEL))
                 win.addstr(y, 1, line[:W - 2], curses.color_pair(C_SEL) | curses.A_BOLD)
             else:
@@ -241,42 +212,32 @@ def search(stdscr, state, title, items):
                 if tag:
                     try: win.addstr(y, 1 + len(label_part), tag, curses.color_pair(C_DIM))
                     except curses.error: pass
-
-        count = f" {len(filtered)} resultado{'s' if len(filtered) != 1 else ''} "
+        count = f" {len(filtered)} result{'s' if len(filtered) != 1 else ''} "
         try: win.addstr(H_total - 3, W - 2 - len(count), count, curses.color_pair(C_DIM))
         except curses.error: pass
-
         win.refresh()
         k = stdscr.getch()
-
-        if k == curses.KEY_UP:
-            sel = max(0, sel - 1)
-        elif k == curses.KEY_DOWN:
-            sel = min(max(0, len(filtered) - 1), sel + 1)
+        if k == curses.KEY_UP:        sel = max(0, sel - 1)
+        elif k == curses.KEY_DOWN:    sel = min(max(0, len(filtered) - 1), sel + 1)
         elif k in (curses.KEY_ENTER, 10, 13):
             curses.curs_set(0)
             return filtered[sel][1] if filtered else None
-        elif k in (27,):
+        elif k == 27:
             curses.curs_set(0)
             return None
-        elif k in (curses.KEY_BACKSPACE, 127):
-            query = query[:-1]; sel = 0
-        elif 32 <= k <= 126:
-            query += chr(k); sel = 0
+        elif k in (curses.KEY_BACKSPACE, 127): query = query[:-1]; sel = 0
+        elif 32 <= k <= 126:                   query += chr(k);    sel = 0
 
 # ── spinner / action screen ───────────────────────────────────────────────────
 
 SPIN = ["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"]
 
 def action_screen(stdscr, state, label, cmd):
-    """Show spinning screen while cmd runs. Returns output string."""
-    done  = threading.Event()
+    done   = threading.Event()
     output = [None]
-
     def worker():
         output[0] = run(cmd)
         done.set()
-
     threading.Thread(target=worker, daemon=True).start()
     frame = 0
     while not done.wait(timeout=0.1):
@@ -284,12 +245,11 @@ def action_screen(stdscr, state, label, cmd):
         head = curses.newwin(1, W, 0, 0)
         draw_header(head, W, state.get())
         stdscr.erase()
-        msg  = f" {SPIN[frame % len(SPIN)]}  {label}… "
+        msg = f" {SPIN[frame % len(SPIN)]}  {label}… "
         y, x = H_total // 2, max(0, (W - len(msg)) // 2)
         stdscr.addstr(y, x, msg, curses.color_pair(C_HEAD) | curses.A_BOLD)
         stdscr.refresh()
         frame += 1
-
     state.refresh()
     return output[0] or ""
 
@@ -302,11 +262,10 @@ def result_screen(stdscr, state, text):
         head = curses.newwin(1, W, 0, 0)
         foot = curses.newwin(1, W, H_total - 1, 0)
         draw_header(head, W, state.get())
-        draw_footer(foot, W, "  Cualquier tecla para continuar…")
+        draw_footer(foot, W, "  Press any key to continue…")
         win  = curses.newwin(H_total - 2, W, 1, 0)
         win.erase()
         box(win, 0, 0, H_total - 3, W - 1)
-
         start = max(1, (H_total - 2 - len(lines)) // 2)
         for i, ln in enumerate(lines):
             y = start + i
@@ -315,8 +274,7 @@ def result_screen(stdscr, state, text):
                 try: win.addstr(y, x, ln[:W - 4])
                 except curses.error: pass
         win.refresh()
-        k = stdscr.getch()
-        if k != -1:
+        if stdscr.getch() != -1:
             return
 
 # ── input prompt ─────────────────────────────────────────────────────────────
@@ -346,82 +304,71 @@ _countries_cache = []
 
 def connect_flow(stdscr, state):
     global _countries_cache
-
     modes = [
-        ("Mas rapido  (global)",            "fastest"),
-        ("Por pais",                        "country"),
-        ("Por pais  →  ciudad",             "city"),
-        ("Servidor especifico  (ej. PE#52)","server"),
+        ("Fastest  (global)",               "fastest"),
+        ("By country",                      "country"),
+        ("By country  →  city",             "city"),
+        ("Specific server  (e.g. PE#52)",   "server"),
         ("P2P",                             "p2p"),
         ("Secure Core",                     "sc"),
         ("Tor",                             "tor"),
-        ("Aleatorio",                       "random"),
+        ("Random",                          "random"),
     ]
-    mode = pick(stdscr, state, "Tipo de conexion", modes)
+    mode = pick(stdscr, state, "Connection type", modes)
     if not mode:
         return
-
     if mode == "fastest":
-        msg = action_screen(stdscr, state, "Conectando al servidor mas rapido", "protonvpn connect")
+        msg = action_screen(stdscr, state, "Connecting to fastest server", "protonvpn connect")
         result_screen(stdscr, state, msg)
-
     elif mode in ("country", "city"):
         if not _countries_cache:
-            _countries_cache = action_screen(stdscr, state, "Cargando lista de paises", "true") and vpn_countries()
-            if not _countries_cache:
-                _countries_cache = vpn_countries()
-        code = search(stdscr, state, "Elegir pais", _countries_cache)
+            _countries_cache = vpn_countries()
+        code = search(stdscr, state, "Select country", _countries_cache)
         if not code:
             return
         if mode == "city":
             cities = vpn_cities(code)
             if cities:
-                city_items = [(c, c) for c in cities]
-                city = search(stdscr, state, f"Ciudad en {code}", city_items)
+                city = search(stdscr, state, f"Select city in {code}", [(c, c) for c in cities])
                 if not city:
                     return
                 cmd = f'protonvpn connect --city "{city}"'
-                msg = action_screen(stdscr, state, f"Conectando a {city}", cmd)
+                msg = action_screen(stdscr, state, f"Connecting to {city}", cmd)
             else:
                 cmd = f"protonvpn connect --country {code}"
-                msg = action_screen(stdscr, state, f"Conectando a {code}", cmd)
+                msg = action_screen(stdscr, state, f"Connecting to {code}", cmd)
         else:
             cmd = f"protonvpn connect --country {code}"
-            msg = action_screen(stdscr, state, f"Conectando a {code}", cmd)
+            msg = action_screen(stdscr, state, f"Connecting to {code}", cmd)
         result_screen(stdscr, state, msg)
-
     elif mode == "server":
-        srv = prompt(stdscr, state, "ID del servidor:")
+        srv = prompt(stdscr, state, "Server ID:")
         if srv:
-            msg = action_screen(stdscr, state, f"Conectando a {srv}", f"protonvpn connect {srv}")
+            msg = action_screen(stdscr, state, f"Connecting to {srv}", f"protonvpn connect {srv}")
             result_screen(stdscr, state, msg)
-
     elif mode == "p2p":
-        msg = action_screen(stdscr, state, "Conectando a servidor P2P", "protonvpn connect --p2p")
+        msg = action_screen(stdscr, state, "Connecting to P2P server", "protonvpn connect --p2p")
         result_screen(stdscr, state, msg)
-
     elif mode == "sc":
-        msg = action_screen(stdscr, state, "Conectando via Secure Core", "protonvpn connect --securecore")
+        msg = action_screen(stdscr, state, "Connecting via Secure Core", "protonvpn connect --securecore")
         result_screen(stdscr, state, msg)
-
     elif mode == "tor":
-        msg = action_screen(stdscr, state, "Conectando via Tor", "protonvpn connect --tor")
+        msg = action_screen(stdscr, state, "Connecting via Tor", "protonvpn connect --tor")
         result_screen(stdscr, state, msg)
-
     elif mode == "random":
-        msg = action_screen(stdscr, state, "Conectando a servidor aleatorio", "protonvpn connect --random")
+        msg = action_screen(stdscr, state, "Connecting to random server", "protonvpn connect --random")
         result_screen(stdscr, state, msg)
 
 # ── config flow ───────────────────────────────────────────────────────────────
 
 SETTINGS = [
-    ("netshield",               "NetShield",         [("off","off"),("Solo malware","malware-only"),("Malware + ads + trackers","malware-ads-trackers")]),
-    ("kill-switch",             "Kill Switch",        [("Desactivado","off"),("Estandar","standard")]),
-    ("port-forwarding",         "Port Forwarding",    [("Desactivado","off"),("Activado","on")]),
-    ("vpn-accelerator",         "VPN Accelerator",    [("Desactivado","off"),("Activado","on")]),
-    ("moderate-nat",            "NAT moderado",       [("Desactivado","off"),("Activado","on")]),
-    ("ipv6",                    "IPv6",               [("Desactivado","off"),("Activado","on")]),
-    ("anonymous-crash-reports", "Reportes anonimos",  [("Desactivado","off"),("Activado","on")]),
+    ("netshield",               "NetShield",              [("Disabled","off"),("Malware only","malware-only"),("Malware + ads + trackers","malware-ads-trackers")]),
+    ("kill-switch",             "Kill Switch",             [("Disabled","off"),("Standard","standard")]),
+    ("port-forwarding",         "Port Forwarding",         [("Disabled","off"),("Enabled","on")]),
+    ("vpn-accelerator",         "VPN Accelerator",         [("Disabled","off"),("Enabled","on")]),
+    ("moderate-nat",            "Moderate NAT",            [("Disabled","off"),("Enabled","on")]),
+    ("ipv6",                    "IPv6",                    [("Disabled","off"),("Enabled","on")]),
+    ("anonymous-crash-reports", "Anonymous Crash Reports", [("Disabled","off"),("Enabled","on")]),
 ]
 
 def config_flow(stdscr, state):
@@ -431,22 +378,18 @@ def config_flow(stdscr, state):
         val = cfg.get(key, "?")
         pad = 28 - len(label)
         items.append((f"{label}{' ' * pad}  {val}", key))
-
-    key = pick(stdscr, state, "Configuracion", items)
+    key = pick(stdscr, state, "Settings", items)
     if not key:
         return
-
     meta = next((s for s in SETTINGS if s[0] == key), None)
     if not meta:
         return
-
     _, label, opts = meta
     val = pick(stdscr, state, label, [(l, v) for l, v in opts])
     if not val:
         return
-
-    msg = action_screen(stdscr, state, f"Aplicando {label} → {val}", f"protonvpn config set {key} {val}")
-    result_screen(stdscr, state, msg or "Configuracion actualizada.")
+    msg = action_screen(stdscr, state, f"Applying {label} → {val}", f"protonvpn config set {key} {val}")
+    result_screen(stdscr, state, msg or "Setting updated.")
 
 # ── info screen ───────────────────────────────────────────────────────────────
 
@@ -459,7 +402,7 @@ def info_screen(stdscr, state):
         lines.append(f"  {label:<28}  {val}")
     result_screen(stdscr, state, "\n".join(lines))
 
-# ── main menu ─────────────────────────────────────────────────────────────────
+# ── main ─────────────────────────────────────────────────────────────────────
 
 def main(stdscr):
     curses.curs_set(0)
@@ -473,35 +416,32 @@ def main(stdscr):
     curses.init_pair(C_WARN, curses.COLOR_YELLOW, -1)
 
     state = State()
-    watcher = threading.Thread(target=state.watch, daemon=True)
-    watcher.start()
+    threading.Thread(target=state.watch, daemon=True).start()
 
     try:
         while True:
             st = state.get()
             if st["ok"]:
                 items = [
-                    ("Desconectar",   "disconnect"),
-                    ("Reconectar",    "connect"),
-                    ("Configuracion", "config"),
-                    ("Cuenta e info", "info"),
-                    ("Salir",         "quit"),
+                    ("Disconnect",  "disconnect"),
+                    ("Reconnect",   "connect"),
+                    ("Settings",    "config"),
+                    ("Account",     "info"),
+                    ("Quit",        "quit"),
                 ]
             else:
                 items = [
-                    ("Conectar",      "connect"),
-                    ("Configuracion", "config"),
-                    ("Cuenta e info", "info"),
-                    ("Salir",         "quit"),
+                    ("Connect",     "connect"),
+                    ("Settings",    "config"),
+                    ("Account",     "info"),
+                    ("Quit",        "quit"),
                 ]
-
-            choice = pick(stdscr, state, "Menu principal", items,
-                          hint="↑↓  Enter=seleccionar  q=salir")
-
+            choice = pick(stdscr, state, "Main menu", items,
+                          hint="↑↓  Enter=select  q=quit")
             if choice in (None, "quit"):
                 break
             elif choice == "disconnect":
-                msg = action_screen(stdscr, state, "Desconectando", "protonvpn disconnect")
+                msg = action_screen(stdscr, state, "Disconnecting", "protonvpn disconnect")
                 result_screen(stdscr, state, msg)
             elif choice == "connect":
                 connect_flow(stdscr, state)

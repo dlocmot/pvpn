@@ -1,30 +1,30 @@
 # pvpn
 
-A terminal UI for [ProtonVPN](https://protonvpn.com) on Linux, built with Python and curses. No external dependencies.
+A terminal UI for [ProtonVPN](https://protonvpn.com) on Linux, built with Python and curses. No external dependencies beyond the ProtonVPN CLI itself.
 
 ```
-╭──────────────────────────────────────────────────────────╮
-│                      Menu principal                      │
-│                                                          │
-│  ▸  Conectar                                             │
-│     Configuracion                                        │
-│     Cuenta e info                                        │
-│     Salir                                                │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-  ↑↓  Enter=seleccionar  q=salir
+  PROTON VPN                          ●  PE#52  WIREGUARD  17% load
+╭─────────────────── Main menu ─────────────────────╮
+│                                                   │
+│  ▸  Disconnect                                    │
+│     Reconnect                                     │
+│     Settings                                      │
+│     Account                                       │
+│     Quit                                          │
+│                                                   │
+╰───────────────────────────────────────────────────╯
+  ↑↓  Enter=select  q=quit
 ```
 
 ## Features
 
 - Connect to fastest, by country, by city, by server ID, P2P, Secure Core, Tor, or random
 - Searchable country and city pickers with live filtering
-- Full settings panel: NetShield, Kill Switch, Port Forwarding, VPN Accelerator, NAT, IPv6
-- Animated spinner while connecting
-- Live status bar with server, protocol and load
-- Background status refresh every 8 seconds
-- Zero external dependencies — pure Python stdlib
+- Full settings panel: NetShield, Kill Switch, Port Forwarding, VPN Accelerator, Moderate NAT, IPv6
+- Animated spinner while connecting / disconnecting
+- Live status bar: server, protocol and load — refreshes every 8 seconds
+- Scroll indicator on long lists
+- Zero external dependencies — pure Python stdlib + curses
 
 ## Requirements
 
@@ -57,16 +57,17 @@ Sign in first if needed:
 protonvpn signin <username>
 ```
 
-## Keyboard
+## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
-| ↑ ↓ | Navigate |
-| PgUp PgDn | Scroll fast |
-| Enter | Select |
-| q / Esc | Back / quit |
-| Type | Filter (in search screens) |
+| `↑` `↓` | Navigate |
+| `PgUp` `PgDn` | Scroll fast |
+| `Enter` | Select |
+| `q` / `Esc` | Back / quit |
+| Type letters | Filter (search screens) |
+| `Backspace` | Clear filter |
 
 ## License
 
-MIT
+[MIT](LICENSE)
