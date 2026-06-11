@@ -80,9 +80,10 @@ def vpn_config():
 
 class State:
     def __init__(self):
-        self.status   = vpn_status()
+        self.status   = {"ok": False, "server": "Loading…", "load": "", "proto": ""}
         self.lock     = threading.Lock()
         self._running = True
+        threading.Thread(target=self.refresh, daemon=True).start()
 
     def refresh(self):
         s = vpn_status()
@@ -106,9 +107,12 @@ class State:
 
 def draw_header(win, w, st):
     win.erase()
-    win.addstr(0, 0, " " * w, curses.color_pair(C_HEAD))
+    win.bkgd(' ', curses.color_pair(C_HEAD))
     brand = "  PROTON VPN"
-    win.addstr(0, 0, brand, curses.color_pair(C_HEAD) | curses.A_BOLD)
+    try:
+        win.addstr(0, 0, brand, curses.color_pair(C_HEAD) | curses.A_BOLD)
+    except curses.error:
+        pass
     if st["ok"]:
         info = f" ●  {st['server']}  {st['proto'].upper()}  {st['load']} load"
         attr = curses.color_pair(C_ON) | curses.A_BOLD
@@ -117,7 +121,7 @@ def draw_header(win, w, st):
         attr = curses.color_pair(C_OFF) | curses.A_BOLD
     x = max(len(brand) + 4, w - len(info) - 2)
     try:
-        win.addstr(0, x, info, attr)
+        win.addstr(0, x, info[:w - x - 1], attr)
     except curses.error:
         pass
     win.refresh()
@@ -126,8 +130,11 @@ def draw_header(win, w, st):
 
 def draw_footer(win, w, hints):
     win.erase()
-    win.addstr(0, 0, " " * w, curses.color_pair(C_DIM))
-    win.addstr(0, 2, hints[:w - 3], curses.color_pair(C_DIM))
+    win.bkgd(' ', curses.color_pair(C_DIM))
+    try:
+        win.addstr(0, 2, hints[:w - 4], curses.color_pair(C_DIM))
+    except curses.error:
+        pass
     win.refresh()
 
 # ── generic list ─────────────────────────────────────────────────────────────
@@ -136,7 +143,8 @@ def pick(stdscr, state, title, items, hint="↑↓  Enter=select  q=back"):
     sel = 0
     while True:
         H_total, W = stdscr.getmaxyx()
-        inner_h = H_total - 4
+        # Each item occupies 2 rows (label + spacer); inner_h is item count that fits
+        inner_h = (H_total - 4) // 2
         inner_w = W - 4
         head = curses.newwin(1, W, 0, 0)
         foot = curses.newwin(1, W, H_total - 1, 0)
@@ -148,18 +156,23 @@ def pick(stdscr, state, title, items, hint="↑↓  Enter=select  q=back"):
         offset = max(0, sel - inner_h + 1)
         for i, row in enumerate(items[offset:offset + inner_h]):
             label = row[0]
-            y = 1 + i
+            y = 1 + i * 2
             idx = i + offset
             prefix = " ▸ " if idx == sel else "   "
             line   = (prefix + label)[:inner_w]
             if idx == sel:
-                win.addstr(y, 1, " " * (W - 2), curses.color_pair(C_SEL))
-                win.addstr(y, 1, line, curses.color_pair(C_SEL) | curses.A_BOLD)
+                try: win.addstr(y, 1, " " * (W - 2), curses.color_pair(C_SEL))
+                except curses.error: pass
+                try: win.addstr(y, 1, line, curses.color_pair(C_SEL) | curses.A_BOLD)
+                except curses.error: pass
             else:
-                win.addstr(y, 1, line)
+                try: win.addstr(y, 1, line)
+                except curses.error: pass
+            # spacer row — leave blank (already erased)
         if len(items) > inner_h:
-            pct = int(sel / max(1, len(items) - 1) * (inner_h - 1))
-            for sy in range(1, inner_h + 1):
+            scroll_rows = inner_h * 2
+            pct = int(sel / max(1, len(items) - 1) * (scroll_rows - 1))
+            for sy in range(1, scroll_rows + 1):
                 ch = "█" if sy - 1 == pct else "░"
                 try: win.addstr(sy, W - 2, ch, curses.color_pair(C_DIM))
                 except curses.error: pass
@@ -204,8 +217,10 @@ def search(stdscr, state, title, items):
             tag = f" [{val}]" if val and val != label else ""
             if idx == sel:
                 line = f" ▸  {label}{tag}"
-                win.addstr(y, 1, " " * (W - 2), curses.color_pair(C_SEL))
-                win.addstr(y, 1, line[:W - 2], curses.color_pair(C_SEL) | curses.A_BOLD)
+                try: win.addstr(y, 1, " " * (W - 2), curses.color_pair(C_SEL))
+                except curses.error: pass
+                try: win.addstr(y, 1, line[:W - 2], curses.color_pair(C_SEL) | curses.A_BOLD)
+                except curses.error: pass
             else:
                 label_part = f"    {label}"
                 win.addstr(y, 1, label_part[:W - 2 - len(tag)])

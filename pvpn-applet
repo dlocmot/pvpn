@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""pvpn-applet — ProtonVPN system tray applet for MATE / GTK3"""
+
+import os
+import subprocess
+import threading
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gtk, GLib, GdkPixbuf
+
+# ── constants ────────────────────────────────────────────────────────────────
+
+POLL_INTERVAL_MS = 10_000   # status refresh every 10 s
+TERMINAL         = "mate-terminal"
+ICON_SIZE        = 22       # tray icon size in pixels
+
+# Resolve icon paths: prefer bundled SVGs next to this script, fall back to system names
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_ICON_DIR   = os.path.join(_SCRIPT_DIR, "icons")
+
+def _icon_path(name):
+    p = os.path.join(_ICON_DIR, f"pvpn-{name}.svg")
+    return p if os.path.exists(p) else None
+
+ICON_CONNECTED    = _icon_path("connected")    or "network-vpn"
+ICON_CONNECTING   = _icon_path("connecting")   or "network-vpn-acquiring"
+ICON_DISCONNECTED = _icon_path("disconnected") or "network-vpn-disconnected"
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+
+def run(cmd):
+    r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+    return (r.stdout + r.stderr).strip()
+
+def run_bg(cmd):
+    """Fire and forget — runs cmd in background, refreshes status when done."""
+    def worker():
+        run(cmd)
+        GLib.idle_add(applet.refresh)
+    threading.Thread(target=worker, daemon=True).start()
+
+def open_tui():
+    subprocess.Popen([TERMINAL, "--title=pvpn", "-e", "pvpn"])
+
+def vpn_status():
+    raw = run("protonvpn status 2>&1")
+    s = {"ok": False, "server": "", "load": "", "proto": ""}
+    for ln in raw.splitlines():
+        if "Status:"    in ln: s["ok"]     = "Connected" in ln
+        elif ln.startswith("Server:"):   s["server"] = ln.split(":",1)[1].strip()
+        elif ln.startswith("Load:"):     s["load"]   = ln.split(":",1)[1].strip()
+        elif ln.startswith("Protocol:"): s["proto"]  = ln.split(":",1)[1].strip()
+    return s
+
+def vpn_countries():
+    out = run("protonvpn countries list 2>&1")
+    res = []
+    for ln in out.splitlines():
+        p = ln.strip().rsplit(None, 1)
+        if len(p) == 2 and len(p[1]) == 2 and p[1].isupper():
+            res.append((p[0].strip(), p[1]))
+    return res
+
+# ── applet ───────────────────────────────────────────────────────────────────
+
+class PvpnApplet:
+    def __init__(self):
+        self._status    = {"ok": False, "server": "", "load": "", "proto": ""}
+        self._countries = []
+        self._connecting = False
+
+        self.icon = Gtk.StatusIcon()
+        self.icon.set_visible(True)
+        self.icon.connect("popup-menu",    self._on_right_click)
+        self.icon.connect("activate",      self._on_left_click)
+
+        self._set_icon(ICON_DISCONNECTED)
+        self._set_tooltip("ProtonVPN — checking…")
+
+        # initial status fetch (non-blocking)
+        threading.Thread(target=self._initial_load, daemon=True).start()
+
+        # periodic refresh
+        GLib.timeout_add(POLL_INTERVAL_MS, self._poll)
+
+    # ── status ────────────────────────────────────────────────────────────────
+
+    def _initial_load(self):
+        s = vpn_status()
+        GLib.idle_add(self._apply_status, s)
+
+    def refresh(self):
+        threading.Thread(target=self._bg_refresh, daemon=True).start()
+
+    def _bg_refresh(self):
+        s = vpn_status()
+        GLib.idle_add(self._apply_status, s)
+
+    def _poll(self):
+        self.refresh()
+        return True  # keep timer alive
+
+    def _apply_status(self, s):
+        self._status     = s
+        self._connecting = False
+        if s["ok"]:
+            self._set_icon(ICON_CONNECTED)
+            tip = f"ProtonVPN — {s['server']}\n{s['proto'].upper()}  ·  {s['load']} load"
+        else:
+            self._set_icon(ICON_DISCONNECTED)
+            tip = "ProtonVPN — Disconnected"
+        self._set_tooltip(tip)
+
+    def _set_icon(self, name):
+        if name and name.startswith("/"):
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_size(name, ICON_SIZE, ICON_SIZE)
+                self.icon.set_from_pixbuf(pb)
+                return
+            except Exception:
+                pass
+        self.icon.set_from_icon_name(name)
+
+    def _set_tooltip(self, text):
+        self.icon.set_tooltip_text(text)
+
+    # ── menu ──────────────────────────────────────────────────────────────────
+
+    def _on_right_click(self, icon, button, time):
+        menu = self._build_menu()
+        menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, button, time)
+
+    def _on_left_click(self, icon):
+        """Left-click: connect if disconnected, show menu if connected."""
+        if self._connecting:
+            return
+        if self._status["ok"]:
+            self._build_menu().popup(
+                None, None, Gtk.StatusIcon.position_menu,
+                self.icon, 0, Gtk.get_current_event_time()
+            )
+        else:
+            self._connect("protonvpn connect", "Fastest")
+
+    def _build_menu(self):
+        menu = Gtk.Menu()
+        st   = self._status
+
+        # ── status header (non-clickable) ────────────────────────────────────
+        if st["ok"]:
+            label = f"● {st['server']}"
+            sub   = f"  {st['proto'].upper()}  ·  {st['load']} load"
+        else:
+            label = "○ Not connected"
+            sub   = None
+
+        item_status = Gtk.MenuItem(label=label)
+        item_status.set_sensitive(False)
+        menu.append(item_status)
+
+        if sub:
+            item_sub = Gtk.MenuItem(label=sub)
+            item_sub.set_sensitive(False)
+            menu.append(item_sub)
+
+        menu.append(Gtk.SeparatorMenuItem())
+
+        # ── connect / disconnect ──────────────────────────────────────────────
+        if st["ok"]:
+            item_disc = Gtk.MenuItem(label="Disconnect")
+            item_disc.connect("activate", lambda _: self._connect(
+                "protonvpn disconnect", "Disconnecting"))
+            menu.append(item_disc)
+
+            item_rec = Gtk.MenuItem(label="Reconnect  (fastest)")
+            item_rec.connect("activate", lambda _: self._connect(
+                "protonvpn connect", "Fastest"))
+            menu.append(item_rec)
+
+        else:
+            item_fast = Gtk.MenuItem(label="Connect  (fastest)")
+            item_fast.connect("activate", lambda _: self._connect(
+                "protonvpn connect", "Fastest"))
+            menu.append(item_fast)
+
+        # ── quick connect submenu ─────────────────────────────────────────────
+        item_qc = Gtk.MenuItem(label="Quick connect…")
+        sub_qc  = Gtk.Menu()
+
+        quick = [
+            ("P2P",          "protonvpn connect --p2p"),
+            ("Secure Core",  "protonvpn connect --securecore"),
+            ("Tor",          "protonvpn connect --tor"),
+            ("Random",       "protonvpn connect --random"),
+        ]
+        for label, cmd in quick:
+            it = Gtk.MenuItem(label=label)
+            it.connect("activate", lambda _, c=cmd, l=label: self._connect(c, l))
+            sub_qc.append(it)
+
+        sub_qc.append(Gtk.SeparatorMenuItem())
+        item_by_country = Gtk.MenuItem(label="By country…  (opens pvpn)")
+        item_by_country.connect("activate", lambda _: open_tui())
+        sub_qc.append(item_by_country)
+
+        item_qc.set_submenu(sub_qc)
+        menu.append(item_qc)
+
+        menu.append(Gtk.SeparatorMenuItem())
+
+        # ── open full TUI ─────────────────────────────────────────────────────
+        item_tui = Gtk.MenuItem(label="Open pvpn…")
+        item_tui.connect("activate", lambda _: open_tui())
+        menu.append(item_tui)
+
+        menu.append(Gtk.SeparatorMenuItem())
+
+        # ── quit ─────────────────────────────────────────────────────────────
+        item_quit = Gtk.MenuItem(label="Quit")
+        item_quit.connect("activate", lambda _: Gtk.main_quit())
+        menu.append(item_quit)
+
+        menu.show_all()
+        return menu
+
+    # ── actions ───────────────────────────────────────────────────────────────
+
+    def _connect(self, cmd, label):
+        self._connecting = True
+        self._set_icon(ICON_CONNECTING)
+        self._set_tooltip(f"ProtonVPN — {label}…")
+        run_bg(cmd)
+
+# ── main ─────────────────────────────────────────────────────────────────────
+
+applet = None
+
+def main():
+    global applet
+    applet = PvpnApplet()
+    Gtk.main()
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
